@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DispatchZero — Twilio ConversationRelay Voice AI Interactive Demo</title>
+  <style>
+    :root { --bg: #0d121e; --card: #161f32; --border: #2d3e5c; --text: #f8fafc; --muted: #94a3b8; --accent: #f22f46; --green: #34d399; --cyan: #38bdf8; --amber: #fbbf24; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); padding: 24px; line-height: 1.5; }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 20px; }
+    .badge { display: inline-block; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; letter-spacing: 0.4px; margin-bottom: 6px; }
+    h1 { font-size: 24px; }
+    .sub { color: var(--muted); font-size: 14px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+    button { background: #1e293b; color: var(--text); border: 1px solid var(--border); padding: 10px 14px; border-radius: 10px; cursor: pointer; font-weight: 600; font-size: 13px; }
+    button:hover { border-color: var(--cyan); }
+    button.primary { background: var(--accent); border-color: var(--accent); }
+    button.warn { background: #7c2d12; border-color: #ea580c; }
+    button.ok { background: #065f46; border-color: #10b981; }
+    .grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; }
+    @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; }
+    .card h2 { font-size: 15px; margin-bottom: 10px; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.5px; }
+    .log { font-family: Consolas, monospace; font-size: 12.5px; background: #090d16; border: 1px solid #1e293b; border-radius: 10px; padding: 12px; height: 340px; overflow-y: auto; white-space: pre-wrap; }
+    .line-in { color: var(--green); }
+    .line-out { color: var(--cyan); }
+    .line-sys { color: var(--amber); }
+    .line-err { color: #f87171; }
+    .ticket-box { font-family: Consolas, monospace; font-size: 13px; background: #090d16; border: 1px solid #1e293b; border-radius: 10px; padding: 12px; min-height: 170px; white-space: pre-wrap; margin-bottom: 14px; }
+    .input-row { display: flex; gap: 8px; margin-top: 10px; }
+    input { flex: 1; background: #090d16; border: 1px solid var(--border); color: var(--text); padding: 10px 12px; border-radius: 10px; font-size: 14px; }
+    a { color: var(--cyan); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <div class="badge">TWILIO CONVERSATIONRELAY · TRACK 1: VOICE AI AGENT</div>
+        <h1>DispatchZero — Real-Time Voice AI Roadside Dispatch Hotline</h1>
+        <div class="sub">Interactive browser simulator mirroring <code>server.mjs</code> (/twiml, /ws ConversationRelay events, AbortController barge-in, DTMF 0 handoff, /tickets).</div>
+      </div>
+      <div><a href="https://github.com/freddy1150/dispatchzero-twilio-voice-ai" target="_blank" rel="noopener">GitHub Source (MIT) →</a></div>
+    </header>
+
+    <div class="controls">
+      <button class="primary" onclick="runFullDemo()">▶ Run 1-Click Live Call Demo</button>
+      <button onclick="sendPrompt('Hi, I have a flat tire near Market Street and 5th.')">1. Speak: Flat Tire</button>
+      <button class="warn" onclick="sendInterrupt('It is a 2022 Honda Civic.')">2. Barge-In: 2022 Honda Civic</button>
+      <button class="ok" onclick="sendDtmf0()">3. Press DTMF 0 (Human Handoff)</button>
+      <button onclick="resetSim()">Reset Session</button>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Twilio ConversationRelay WebSocket Stream (/ws)</h2>
+        <div id="log" class="log"></div>
+        <div class="input-row">
+          <input id="customInput" placeholder="Type any caller utterance (e.g. dead battery on I-280 Exit 4)..." />
+          <button onclick="sendCustom()">Send Speech</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Live Dispatch Tickets (GET /tickets)</h2>
+        <div id="tickets" class="ticket-box">[]</div>
+        <h2>TwiML Webhook Response (POST /twiml)</h2>
+        <div class="ticket-box" style="min-height: 120px; color: #94a3b8;">&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;Response&gt;
+  &lt;Connect&gt;
+    &lt;ConversationRelay
+      url="wss://&lt;host&gt;/ws"
+      interruptible="true"
+      dtmfDetection="true" /&gt;
+  &lt;/Connect&gt;
+&lt;/Response&gt;</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const logEl = document.getElementById("log");
+    const ticketsEl = document.getElementById("tickets");
+    let state = { callSid: "CA_DEMO_001", issueType: null, location: null, vehicle: null, ticket: null, tickets: [] };
+
+    function append(text, cls = "line-sys") {
+      const div = document.createElement("div");
+      div.className = cls;
+      div.textContent = text;
+      logEl.appendChild(div);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function renderTickets() {
+      ticketsEl.textContent = JSON.stringify({ tickets: state.tickets }, null, 2);
+    }
+
+    function detectIssue(text) {
+      const t = text.toLowerCase();
+      if (/flat|tire|puncture/.test(t)) return "tire";
+      if (/battery|jump|won't start|dead/.test(t)) return "battery";
+      if (/lock|keys? inside/.test(t)) return "lockout";
+      if (/fuel|gas|empty/.test(t)) return "fuel";
+      if (/tow|accident|crash|engine/.test(t)) return "tow";
+      return null;
+    }
+
+    function resetSim() {
+      state = { callSid: "CA_DEMO_" + String(Date.now()).slice(-4), issueType: null, location: null, vehicle: null, ticket: null, tickets: [] };
+      logEl.innerHTML = "";
+      append(`[Twilio -> POST /twiml] 200 OK (<ConversationRelay interruptible="true" dtmfDetection="true"/>)`, "line-sys");
+      append(`[WS setup] {"type":"setup","callSid":"${state.callSid}","from":"+14155550199"}`, "line-sys");
+      append(`[Agent greeting] DispatchZero roadside assistance. Tell me what happened and where you are, or press zero for a human dispatcher.`, "line-out");
+      renderTickets();
+    }
+
+    function sendPrompt(utterance) {
+      append(`[Caller -> WS prompt] {"type":"prompt","voicePrompt":${JSON.stringify(utterance)}}`, "line-in");
+      const detected = detectIssue(utterance);
+      if (detected) state.issueType = detected;
+      const locM = utterance.match(/(?:at|near|on)\s+([A-Za-z0-9\s,&'-]{4,50})/i);
+      if (locM) state.location = locM[1].trim().replace(/[.,!?]+$/, "");
+      const vehM = utterance.match(/\b(20\d\d\s+[A-Z][a-z]+\s+[A-Za-z0-9]+|Honda|Toyota|Ford|Tesla|BMW|Civic|Camry|Model\s?[3YSX])\b/i);
+      if (vehM) state.vehicle = vehM[0];
+
+      let reply;
+      if (state.issueType && state.location && !state.ticket) {
+        state.ticket = {
+          id: "DZ-100" + (state.tickets.length + 1),
+          status: "DISPATCHED",
+          callSid: state.callSid,
+          callerPhone: "+14155550199",
+          issueType: state.issueType,
+          location: state.location,
+          vehicle: state.vehicle || "Not specified",
+          etaMinutes: 18,
+          createdAt: new Date().toISOString()
+        };
+        state.tickets.push(state.ticket);
+        reply = `Got it. I have dispatched a ${state.ticket.issueType} unit to ${state.ticket.location}. Your ticket is ${state.ticket.id}, and the estimated arrival is ${state.ticket.etaMinutes} minutes.`;
+      } else if (state.ticket && state.vehicle) {
+        state.ticket.vehicle = state.vehicle;
+        reply = `Updated ticket ${state.ticket.id} with your ${state.vehicle}. Your driver is still ${state.ticket.etaMinutes} minutes away.`;
+      } else if (!state.issueType) {
+        reply = "I can send help right away. Are you dealing with a flat tire, dead battery, lockout, out of fuel, or do you need a tow?";
+      } else {
+        reply = `Understood, a ${state.issueType} issue. What street, highway exit, or landmark are you near right now?`;
+      }
+      append(`[Agent -> WS text] {"type":"text","token":${JSON.stringify(reply)},"last":true}`, "line-out");
+      renderTickets();
+    }
+
+    function sendInterrupt(utterance) {
+      append(`[Twilio -> WS interrupt] {"type":"interrupt","utteranceUntilInterrupt":"Got it"} -> AbortController.abort()`, "line-err");
+      sendPrompt(utterance);
+    }
+
+    function sendDtmf0() {
+      append(`[Twilio -> WS dtmf] {"type":"dtmf","digit":"0"}`, "line-sys");
+      append(`[Agent -> WS text] Connecting you to a live human dispatcher right away. Please stay on the line.`, "line-out");
+      append(`[Agent -> WS end] ${JSON.stringify({ type: "end", handoffData: { reason: "dtmf_0", ticket: state.ticket } })}`, "line-sys");
+    }
+
+    function sendCustom() {
+      const inp = document.getElementById("customInput");
+      if (!inp.value.trim()) return;
+      sendPrompt(inp.value.trim());
+      inp.value = "";
+    }
+
+    function runFullDemo() {
+      resetSim();
+      setTimeout(() => sendPrompt("Hi, I have a flat tire near Market Street and 5th."), 500);
+      setTimeout(() => sendInterrupt("It is a 2022 Honda Civic."), 1400);
+      setTimeout(() => sendDtmf0(), 2400);
+    }
+
+    resetSim();
+  </script>
+</body>
+</html>
